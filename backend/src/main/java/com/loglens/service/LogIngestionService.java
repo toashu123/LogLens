@@ -7,9 +7,6 @@ import com.loglens.dto.response.LogCursorResponse;
 import com.loglens.model.LogEvent;
 import com.loglens.repository.LogEventRepository;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -22,192 +19,306 @@ import java.util.Base64;
 import java.util.List;
 
 import lombok.extern.slf4j.Slf4j;
+import com.loglens.model.LogLevel;
+import java.util.ArrayList;
+import java.util.Locale;
+import java.time.DateTimeException;
+import java.util.regex.Pattern;
 
-@Slf4j 
+@Slf4j
 @Service
 public class LogIngestionService {
 
-    private static final Logger log =
-            LoggerFactory.getLogger(LogIngestionService.class);
+        private final LogEventRepository logEventRepository;
+        private final MongoTemplate mongoTemplate;
 
-    private final LogEventRepository logEventRepository;
-    private final MongoTemplate mongoTemplate;
+        // Constructor injection
+        public LogIngestionService(
+                        LogEventRepository logEventRepository,
+                        MongoTemplate mongoTemplate) {
 
-    // Constructor injection
-    public LogIngestionService(
-            LogEventRepository logEventRepository,
-            MongoTemplate mongoTemplate) {
-
-        this.logEventRepository = logEventRepository;
-        this.mongoTemplate = mongoTemplate;
-    }
-
-    // Saves an incoming log event into MongoDB
-    public LogIngestionResponse ingestLog(LogIngestionRequest request) {
-
-        LogEvent logEvent = new LogEvent();
-
-        logEvent.setTimestamp(request.getTimestamp());
-        logEvent.setLevel(request.getLevel());
-        logEvent.setService(request.getService());
-        logEvent.setLogger(request.getLogger());
-        logEvent.setMessage(request.getMessage());
-        logEvent.setExceptionType(request.getExceptionType());
-        logEvent.setStackTrace(request.getStackTrace());
-
-        LogEvent savedLog = logEventRepository.save(logEvent);
-
-        log.info(
-                "Log ingested successfully: id={}, service={}, level={}",
-                savedLog.getId(),
-                savedLog.getService(),
-                savedLog.getLevel()
-        );
-
-        return new LogIngestionResponse(
-                savedLog.getId(),
-                "SUCCESS",
-                "Log ingested successfully",
-                savedLog.getTimestamp()
-        );
-    }
-
-    // Retrieves logs using cursor-based pagination
-    public LogCursorResponse getLogs(int limit, String cursor) {
-
-        // Validate the requested batch size
-        if (limit < 1 || limit > 100) {
-            log.warn("Invalid log retrieval limit: {}", limit);
-            throw new IllegalArgumentException(
-                    "Limit must be between 1 and 100"
-            );
+                this.logEventRepository = logEventRepository;
+                this.mongoTemplate = mongoTemplate;
         }
 
-        Query query;
+        // Saves an incoming log event into MongoDB
+        public LogIngestionResponse ingestLog(LogIngestionRequest request) {
 
-        // First request: no cursor is provided
-        if (cursor == null || cursor.isBlank()) {
-            query = new Query();
-        } else {
+                LogEvent logEvent = new LogEvent();
 
-            // Decode cursor to get the last timestamp and ID
-            LogCursor decodedCursor = decodeCursor(cursor);
+                logEvent.setTimestamp(request.getTimestamp());
+                logEvent.setLevel(request.getLevel());
+                logEvent.setService(request.getService());
+                logEvent.setLogger(request.getLogger());
+                logEvent.setMessage(request.getMessage());
+                logEvent.setExceptionType(request.getExceptionType());
+                logEvent.setStackTrace(request.getStackTrace());
 
-            // Fetch records after the cursor in descending order
-            Criteria cursorCriteria = new Criteria().orOperator(
-                    Criteria.where("timestamp")
-                            .lt(decodedCursor.timestamp()),
+                LogEvent savedLog = logEventRepository.save(logEvent);
 
-                    new Criteria().andOperator(
-                            Criteria.where("timestamp")
-                                    .is(decodedCursor.timestamp()),
+                log.info(
+                                "Log ingested successfully: id={}, service={}, level={}",
+                                savedLog.getId(),
+                                savedLog.getService(),
+                                savedLog.getLevel());
 
-                            Criteria.where("id")
-                                    .lt(decodedCursor.id())
-                    )
-            );
-
-            query = new Query(cursorCriteria);
+                return new LogIngestionResponse(
+                                savedLog.getId(),
+                                "SUCCESS",
+                                "Log ingested successfully",
+                                savedLog.getTimestamp());
         }
 
-        // Sort by timestamp and ID in descending order
-        Sort sort = Sort.by(
-                Sort.Order.desc("timestamp"),
-                Sort.Order.desc("id")
-        );
+        // Retrieves logs using cursor-based pagination
+        // Retrieves logs using dynamic filters and cursor-based pagination
+        public LogCursorResponse getLogs(
+                        int limit,
+                        String cursor,
+                        String level,
+                        String service,
+                        String loggerName,
+                        String startTime,
+                        String endTime,
+                        String message) {
 
-        query.with(sort);
+                // Validate the requested batch size
+                if (limit < 1 || limit > 100) {
+                        log.warn("Invalid log retrieval limit: {}", limit);
+                        throw new IllegalArgumentException(
+                                        "Limit must be between 1 and 100");
+                }
 
-        // Fetch one additional record to determine whether more exist
-        query.limit(limit + 1);
+                // Store all search conditions
+                List<Criteria> criteriaList = new ArrayList<>();
 
-        List<LogEvent> results =
-                mongoTemplate.find(query, LogEvent.class);
+                // Filter by log level
+                if (level != null && !level.isBlank()) {
 
-        // Check whether another page is available
-        boolean hasMore = results.size() > limit;
+                        try {
+                                // Convert input into the LogLevel enum
+                                LogLevel logLevel = LogLevel.valueOf(
+                                                level.trim().toUpperCase(Locale.ROOT));
 
-        // Remove the extra record
-        if (hasMore) {
-            results.remove(results.size() - 1);
+                                criteriaList.add(
+                                                Criteria.where("level").is(logLevel));
+
+                        } catch (IllegalArgumentException exception) {
+                                log.warn("Invalid log level received: {}", level);
+
+                                throw new IllegalArgumentException(
+                                                "Invalid log level. Allowed values: TRACE, DEBUG, INFO, WARN, ERROR, FATAL");
+                        }
+                }
+
+                // Filter by service name
+                if (service != null && !service.isBlank()) {
+                        criteriaList.add(
+                                        Criteria.where("service").is(service.trim()));
+                }
+
+                // Filter by logger name
+                if (loggerName != null && !loggerName.isBlank()) {
+                        criteriaList.add(
+                                        Criteria.where("logger").is(loggerName.trim()));
+                }
+
+                // Apply the start-time filter (inclusive)
+                Instant startInstant = null;
+
+                if (startTime != null && !startTime.isBlank()) {
+                        try {
+                                // Parse the ISO-8601 timestamp into an Instant
+                                startInstant = Instant.parse(startTime.trim());
+
+                                criteriaList.add(
+                                                Criteria.where("timestamp").gte(startInstant));
+
+                                log.info("Applying start-time filter: {}", startInstant);
+
+                        } catch (DateTimeException exception) {
+                                log.warn("Invalid start-time received: {}", startTime);
+
+                                throw new IllegalArgumentException(
+                                                "Invalid startTime. Use ISO-8601 format, for example: 2026-12-07T09:00:00Z");
+                        }
+                }
+
+                // Apply the end-time filter (inclusive)
+                Instant endInstant = null; // these varibales are the temporary varibales and are used to contruct the
+                                           // mongodb search query.
+
+                if (endTime != null && !endTime.isBlank()) {
+                        try {
+                                // Parse the ISO-8601 timestamp into an Instant
+                                endInstant = Instant.parse(endTime.trim());
+
+                                criteriaList.add(
+                                                Criteria.where("timestamp").lte(endInstant));
+
+                                log.info("Applying end-time filter: {}", endInstant);
+
+                        } catch (DateTimeException exception) {
+                                log.warn("Invalid end-time received: {}", endTime);
+
+                                throw new IllegalArgumentException(
+                                                "Invalid endTime. Use ISO-8601 format, for example: 2026-12-07T14:00:00Z");
+                        }
+                }
+
+                // Ensure the start time is not later than the end time
+                if (startInstant != null && endInstant != null
+                                && startInstant.isAfter(endInstant)) {
+
+                        log.warn(
+                                        "Invalid time range: startTime={} is after endTime={}",
+                                        startInstant, endInstant);
+
+                        throw new IllegalArgumentException(
+                                        "startTime must be earlier than or equal to endTime");
+                }
+                // Apply cursor condition when retrieving subsequent pages
+                if (cursor != null && !cursor.isBlank()) {
+
+                        LogCursor decodedCursor = decodeCursor(cursor);
+
+                        Criteria cursorCriteria = new Criteria().orOperator(
+                                        Criteria.where("timestamp")
+                                                        .lt(decodedCursor.timestamp()),
+
+                                        new Criteria().andOperator(
+                                                        Criteria.where("timestamp")
+                                                                        .is(decodedCursor.timestamp()),
+
+                                                        Criteria.where("id")
+                                                                        .lt(decodedCursor.id())));
+
+                        criteriaList.add(cursorCriteria);
+                }
+
+                // Filter by logger name
+                if (loggerName != null && !loggerName.isBlank()) {
+                        criteriaList.add(
+                                        Criteria.where("logger").is(loggerName.trim()));
+                }
+
+                // Filter logs by message content (case-insensitive substring search)
+                if (message != null && !message.isBlank()) {
+
+                        // Escape special regex characters so user input is treated as plain text
+                        String searchText = Pattern.quote(message.trim()); //Pattern.quote() is important because it treats special characters in the user's search input as literal text rather tham regex instructions.
+
+                        criteriaList.add(
+                                        Criteria.where("message")
+                                                        .regex(searchText, "i")); //.add will search the mongodb for the Database anywhere in the message, without considering uppercase or lowercase
+
+                        log.info("Applying message search filter: {}", message.trim());
+                }
+
+                // Build the MongoDB query using all available conditions
+                Query query;
+
+                if (criteriaList.isEmpty()) {
+                        query = new Query();
+                } else {
+                        query = new Query(
+                                        new Criteria().andOperator(
+                                                        criteriaList.toArray(new Criteria[0])));
+                }
+
+                // Sort by timestamp and ID in descending order
+                Sort sort = Sort.by(
+                                Sort.Order.desc("timestamp"),
+                                Sort.Order.desc("id"));
+
+                query.with(sort);
+
+                // Fetch one additional record to check whether more results exist, If the
+                // requested limit is 10, the service fetches up to 11 records.
+                query.limit(limit + 1);
+
+                List<LogEvent> results = mongoTemplate.find(query, LogEvent.class);
+
+                // Check whether another page is available
+                boolean hasMore = results.size() > limit;
+
+                // Remove the extra record
+                if (hasMore) {
+                        results.remove(results.size() - 1);
+                }
+
+                // Generate the next cursor
+                String nextCursor = null;
+
+                if (hasMore && !results.isEmpty()) {
+
+                        LogEvent lastLog = results.get(results.size() - 1);
+
+                        nextCursor = encodeCursor(
+                                        lastLog.getTimestamp(),
+                                        lastLog.getId());
+                }
+
+                log.info(
+                                "Logs retrieved: limit={}, level={}, service={}, logger={}, message={}, returned={}, hasMore={}", //this helps to know which filter applied during the search
+                                limit,
+                                level,
+                                service,
+                                loggerName,
+                                message,
+                                results.size(),
+                                hasMore);
+
+                return new LogCursorResponse(
+                                results,
+                                nextCursor,
+                                hasMore);
         }
 
-        // Generate the next cursor
-        String nextCursor = null;
+        // Converts timestamp and ID into a Base64 URL-safe cursor
+        private String encodeCursor(Instant timestamp, String id) {
 
-        if (hasMore && !results.isEmpty()) {
+                String cursorData = timestamp.toString() + "\n" + id;
 
-            LogEvent lastLog = results.get(results.size() - 1);
-
-            nextCursor = encodeCursor(
-                    lastLog.getTimestamp(),
-                    lastLog.getId()
-            );
+                return Base64.getUrlEncoder()
+                                .withoutPadding()
+                                .encodeToString(
+                                                cursorData.getBytes(StandardCharsets.UTF_8));
         }
 
-        log.info(
-                "Logs retrieved successfully: limit={}, returned={}, hasMore={}",
-                limit,
-                results.size(),
-                hasMore
-        );
+        // Decodes and validates the cursor
+        private LogCursor decodeCursor(String cursor) {
 
-        return new LogCursorResponse(
-                results,
-                nextCursor,
-                hasMore
-        );
-    }
+                try {
+                        String decoded = new String(
+                                        Base64.getUrlDecoder().decode(cursor),
+                                        StandardCharsets.UTF_8);
 
-    // Converts timestamp and ID into a Base64 URL-safe cursor
-    private String encodeCursor(Instant timestamp, String id) {
+                        String[] parts = decoded.split("\n", -1);
 
-        String cursorData = timestamp.toString() + "\n" + id;
+                        if (parts.length != 2
+                                        || parts[0].isBlank()
+                                        || parts[1].isBlank()) {
 
-        return Base64.getUrlEncoder()
-                .withoutPadding()
-                .encodeToString(
-                        cursorData.getBytes(StandardCharsets.UTF_8)
-                );
-    }
+                                throw new IllegalArgumentException();
+                        }
 
-    // Decodes and validates the cursor
-    private LogCursor decodeCursor(String cursor) {
+                        Instant timestamp = Instant.parse(parts[0]);
+                        String id = parts[1];
 
-        try {
-            String decoded = new String(
-                    Base64.getUrlDecoder().decode(cursor),
-                    StandardCharsets.UTF_8
-            );
+                        return new LogCursor(timestamp, id);
 
-            String[] parts = decoded.split("\n", -1);
+                } catch (RuntimeException exception) {
 
-            if (parts.length != 2
-                    || parts[0].isBlank()
-                    || parts[1].isBlank()) {
+                        log.warn("Invalid pagination cursor received");
 
-                throw new IllegalArgumentException();
-            }
-
-            Instant timestamp = Instant.parse(parts[0]);
-            String id = parts[1];
-
-            return new LogCursor(timestamp, id);
-
-        } catch (RuntimeException exception) {
-
-            log.warn("Invalid pagination cursor received");
-
-            throw new IllegalArgumentException(
-                    "Invalid pagination cursor"
-            );
+                        throw new IllegalArgumentException(
+                                        "Invalid pagination cursor");
+                }
         }
-    }
 
-    // Internal representation of the cursor position
-    private record LogCursor(
-            Instant timestamp,
-            String id
-    ) {
-    }
+        // Internal representation of the cursor position
+        private record LogCursor(
+                        Instant timestamp,
+                        String id) {
+        }
 }

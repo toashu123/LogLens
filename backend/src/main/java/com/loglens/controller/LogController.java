@@ -11,7 +11,9 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/logs")
 public class LogController {
@@ -34,13 +36,25 @@ public class LogController {
                 .body(response);
     }
 
+    // Retrieves logs with optional filters and cursor pagination
     @GetMapping
     public ResponseEntity<LogCursorResponse> getLogs(
             @RequestParam(defaultValue = "10") int limit,
-            @RequestParam(required = false) String cursor) {
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) String level,
+            @RequestParam(required = false) String service,
+            @RequestParam(required = false) String loggerName,
+            @RequestParam(required = false) String startTime,
+            @RequestParam(required = false) String endTime,
+            @RequestParam(required = false) String message) {
+        
+            log.info(
+                    "Received log search request: limit={}, level={}, service={}, logger={}",
+                    limit, level, service, loggerName, startTime, endTime
+            );
 
         LogCursorResponse response =
-                logIngestionService.getLogs(limit, cursor);
+                logIngestionService.getLogs(limit, cursor,level,service,loggerName,startTime,endTime,message);
 
         return ResponseEntity.ok(response);
     }
