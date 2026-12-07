@@ -21,6 +21,9 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 
+import lombok.extern.slf4j.Slf4j;
+
+@Slf4j 
 @Service
 public class LogIngestionService {
 
