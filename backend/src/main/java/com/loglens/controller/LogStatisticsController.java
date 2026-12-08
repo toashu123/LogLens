@@ -3,6 +3,7 @@ package com.loglens.controller;
 
 import com.loglens.dto.response.LogSummaryResponse;
 import com.loglens.dto.response.TopServiceResponse;
+import com.loglens.dto.response.LogTimelineResponse;
 import com.loglens.service.LogStatisticsService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -103,4 +104,38 @@ public class LogStatisticsController {
             );
         }
     }
+
+
+    /**
+     * Returns log counts grouped into continuous time buckets.
+     *
+     * Supports predefined ranges or custom timestamps.
+     * Defaults to the last 15 minutes.
+     */
+    @GetMapping("/timeline")
+    public LogTimelineResponse getTimeline(
+
+            @RequestParam(required = false)
+            String range,
+
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+            Instant startTime,
+
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+            Instant endTime
+    ) {
+
+        log.info("Received timeline request. range={}, startTime={}, endTime={}",
+                range, startTime, endTime);
+
+        // Delegate range resolution, aggregation and gap-filling to the service.
+        return logStatisticsService.getTimeline(
+                range,
+                startTime,
+                endTime
+        );
+    }
+
 }
