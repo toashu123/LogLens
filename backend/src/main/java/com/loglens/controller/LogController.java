@@ -42,19 +42,22 @@ public class LogController {
             @RequestParam(defaultValue = "10") int limit,
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) String level,
+            @RequestParam(required = false) String levels,
             @RequestParam(required = false) String service,
             @RequestParam(required = false) String loggerName,
             @RequestParam(required = false) String startTime,
             @RequestParam(required = false) String endTime,
-            @RequestParam(required = false) String message) {
+            @RequestParam(required = false) String message,
+            @RequestParam(required = false) String exceptionType,
+            @RequestParam(required = false) String stackTrace) {
         
             log.info(
-                    "Received log search request: limit={}, level={}, service={}, logger={}",
-                    limit, level, service, loggerName, startTime, endTime
+                    "Received log search request: limit={}, level={}, service={}, logger={}, exceptionType={},stackTrace={}",
+                    limit, level, service, loggerName, startTime, endTime, exceptionType,stackTrace
             );
 
         LogCursorResponse response =
-                logIngestionService.getLogs(limit, cursor,level,service,loggerName,startTime,endTime,message);
+                logIngestionService.getLogs(limit, cursor,level,levels,service,loggerName,startTime,endTime,message,exceptionType,stackTrace);
 
         return ResponseEntity.ok(response);
     }

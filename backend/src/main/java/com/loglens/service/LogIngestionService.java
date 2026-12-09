@@ -21,6 +21,7 @@ import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import com.loglens.model.LogLevel;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Locale;
 import java.time.DateTimeException;
 import java.util.regex.Pattern;
@@ -75,11 +76,14 @@ public class LogIngestionService {
                         int limit,
                         String cursor,
                         String level,
+                        String levels,
                         String service,
                         String loggerName,
                         String startTime,
                         String endTime,
-                        String message) {
+                        String message,
+                        String exceptionType,
+                        String stackTrace) {
 
                 // Validate the requested batch size
                 if (limit < 1 || limit > 100) {
@@ -92,34 +96,62 @@ public class LogIngestionService {
                 List<Criteria> criteriaList = new ArrayList<>();
 
                 // Filter by log level
-                if (level != null && !level.isBlank()) {
+                // Multiple log-level filtering takes precedence when supplied.
+                if (levels != null && !levels.isBlank()) {
 
-                        try {
-                                // Convert input into the LogLevel enum
-                                LogLevel logLevel = LogLevel.valueOf(
-                                                level.trim().toUpperCase(Locale.ROOT));
-
-                                criteriaList.add(
-                                                Criteria.where("level").is(logLevel));
-
-                        } catch (IllegalArgumentException exception) {
-                                log.warn("Invalid log level received: {}", level);
-
+                List<LogLevel> selectedLevels = Arrays.stream(levels.split(","))
+                        .map(String::trim)
+                        .filter(value -> !value.isEmpty())
+                        .map(value -> {
+                                try {
+                                return LogLevel.valueOf(value.toUpperCase(Locale.ROOT));
+                                } catch (IllegalArgumentException ex) {
                                 throw new IllegalArgumentException(
-                                                "Invalid log level. Allowed values: TRACE, DEBUG, INFO, WARN, ERROR, FATAL");
-                        }
+                                        "Invalid log level: " + value
+                                                + ". Allowed values: "
+                                                + Arrays.toString(LogLevel.values())
+                                );
+                                }
+                        })
+                        .distinct()
+                        .toList();
+
+                if (selectedLevels.isEmpty()) {
+                        throw new IllegalArgumentException(
+                                "At least one valid log level must be provided."
+                        );
+                }
+
+                criteriaList.add(
+                        Criteria.where("level").in(selectedLevels)
+                );
+
+                log.info("Applying multiple log-level filter: {}", selectedLevels);
+
+                } else if (level != null && !level.isBlank()) {
+
+                // Preserve backward compatibility with the existing single-level parameter.
+                try {
+                        LogLevel selectedLevel =
+                                LogLevel.valueOf(level.trim().toUpperCase(Locale.ROOT));
+
+                        criteriaList.add(Criteria.where("level").is(selectedLevel));
+
+                        log.info("Applying single log-level filter: {}", selectedLevel);
+
+                } catch (IllegalArgumentException ex) {
+                        throw new IllegalArgumentException(
+                                "Invalid log level: " + level
+                                        + ". Allowed values: "
+                                        + Arrays.toString(LogLevel.values())
+                        );
+                }
                 }
 
                 // Filter by service name
                 if (service != null && !service.isBlank()) {
                         criteriaList.add(
                                         Criteria.where("service").is(service.trim()));
-                }
-
-                // Filter by logger name
-                if (loggerName != null && !loggerName.isBlank()) {
-                        criteriaList.add(
-                                        Criteria.where("logger").is(loggerName.trim()));
                 }
 
                 // Apply the start-time filter (inclusive)
@@ -212,6 +244,32 @@ public class LogIngestionService {
                                                         .regex(searchText, "i")); //.add will search the mongodb for the Database anywhere in the message, without considering uppercase or lowercase
 
                         log.info("Applying message search filter: {}", message.trim());
+                }
+
+                // Exception type substring search (case-insensitive)
+                if (exceptionType != null && !exceptionType.isBlank()) {
+
+                // Treat the input as literal text rather than a regular expression.
+                String searchText = Pattern.quote(exceptionType.trim());
+
+                criteriaList.add(
+                        Criteria.where("exceptionType").regex(searchText, "i")
+                );
+
+                log.info("Applying exception type filter: {}", exceptionType.trim());
+                }
+
+                // Stack trace substring search (case-insensitive)
+                if (stackTrace != null && !stackTrace.isBlank()) {
+
+                // Escape special regex characters so the input is treated as literal text.
+                String searchText = Pattern.quote(stackTrace.trim());
+
+                criteriaList.add(
+                        Criteria.where("stackTrace").regex(searchText, "i")
+                );
+
+                log.info("Applying stack trace filter: {}", stackTrace.trim());
                 }
 
                 // Build the MongoDB query using all available conditions
