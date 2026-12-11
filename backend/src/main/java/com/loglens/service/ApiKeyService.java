@@ -1,4 +1,3 @@
-
 package com.loglens.service;
 
 import com.loglens.dto.response.ApiKeyCreateResponse;
@@ -10,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.security.authentication.BadCredentialsException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -114,4 +114,43 @@ public class ApiKeyService {
                     "SHA-256 algorithm is unavailable", exception);
         }
     }
+
+    public String authenticateApiKey(String rawApiKey) {
+
+        // Reject missing or blank API keys.
+        if (rawApiKey == null || rawApiKey.isBlank()) {
+            throw new BadCredentialsException("Invalid API key");
+        }
+
+        // Hash the received key before looking it up in MongoDB.
+        String keyHash = hashApiKey(rawApiKey);
+
+        ApiKey apiKey = apiKeyRepository.findByKeyHash(keyHash)
+                .orElseThrow(() ->
+                        new BadCredentialsException("Invalid API key"));
+
+        // Reject keys that have been revoked.
+        if (apiKey.isRevoked()) {
+            throw new BadCredentialsException("Invalid API key");
+        }
+
+        // Reject keys that have expired.
+        Instant now = Instant.now();
+
+        if (apiKey.getExpiresAt() != null
+                && !apiKey.getExpiresAt().isAfter(now)) {
+            throw new BadCredentialsException("Invalid API key");
+        }
+
+        // Track when this API key was last successfully used.
+        apiKey.setLastUsedAt(now);
+        apiKeyRepository.save(apiKey);
+
+        log.info("API key authenticated successfully for projectId={}",
+                apiKey.getProjectId());
+
+        // Return the trusted project ID from the database.
+        return apiKey.getProjectId();
+    }
+
 }
