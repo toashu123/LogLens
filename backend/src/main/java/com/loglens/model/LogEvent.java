@@ -26,6 +26,9 @@ public class LogEvent {
 
     private String stackTrace;  //Store exception information when available.
 
+    // Identifies the project to which this log belongs.
+    private String projectId;
+
     public LogEvent() {
     }
 
@@ -91,6 +94,13 @@ public class LogEvent {
 
     public void setStackTrace(String stackTrace) {
         this.stackTrace = stackTrace;
+    }
+    public String getProjectId() {
+        return projectId;
+    }
+
+    public void setProjectId(String projectId) {
+        this.projectId = projectId;
     }
 }
 
