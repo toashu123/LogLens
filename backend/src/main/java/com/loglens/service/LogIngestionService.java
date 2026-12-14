@@ -3,9 +3,12 @@ package com.loglens.service;
 
 import com.loglens.dto.request.LogIngestionRequest;
 import com.loglens.dto.response.LogIngestionResponse;
+import com.loglens.dto.response.BatchLogIngestionResponse;
 import com.loglens.dto.response.LogCursorResponse;
 import com.loglens.model.LogEvent;
 import com.loglens.repository.LogEventRepository;
+import com.loglens.security.ProjectContext;
+import com.loglens.dto.response.BatchLogIngestionResponse;
 
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -45,8 +48,14 @@ public class LogIngestionService {
         // Saves an incoming log event into MongoDB
         public LogIngestionResponse ingestLog(LogIngestionRequest request) {
 
+                 // Get the project ID from the authenticated API key.
+                String projectId = ProjectContext.getCurrentProjectId();
+
+
                 LogEvent logEvent = new LogEvent();
 
+                // Associate this log with its authenticated project.
+                logEvent.setProjectId(projectId);
                 logEvent.setTimestamp(request.getTimestamp());
                 logEvent.setLevel(request.getLevel());
                 logEvent.setService(request.getService());
@@ -55,6 +64,7 @@ public class LogIngestionService {
                 logEvent.setExceptionType(request.getExceptionType());
                 logEvent.setStackTrace(request.getStackTrace());
 
+                // Save the project-associated log.
                 LogEvent savedLog = logEventRepository.save(logEvent);
 
                 log.info(
@@ -68,6 +78,58 @@ public class LogIngestionService {
                                 "SUCCESS",
                                 "Log ingested successfully",
                                 savedLog.getTimestamp());
+        }
+
+        // Ingests multiple log events in a single MongoDB bulk insert.
+        public BatchLogIngestionResponse ingestLogsBatch(
+                List<LogIngestionRequest> requests) {
+
+        // Enforce batch limits at the service layer as well.
+        if (requests == null || requests.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Batch must contain at least one log");
+        }
+
+        if (requests.size() > 100) {
+                throw new IllegalArgumentException(
+                        "Batch cannot contain more than 100 logs");
+        }
+
+        // Get the project ID from the authenticated API key.
+        String projectId = ProjectContext.getCurrentProjectId();
+
+        List<LogEvent> logEvents = new ArrayList<>();
+
+        // Convert every request DTO into a MongoDB document.
+        for (LogIngestionRequest request : requests) {
+
+                LogEvent logEvent = new LogEvent();
+
+                // Assign the authenticated project to every log.
+                logEvent.setProjectId(projectId);
+                logEvent.setTimestamp(request.getTimestamp());
+                logEvent.setLevel(request.getLevel());
+                logEvent.setService(request.getService());
+                logEvent.setLogger(request.getLogger());
+                logEvent.setMessage(request.getMessage());
+                logEvent.setExceptionType(request.getExceptionType());
+                logEvent.setStackTrace(request.getStackTrace());
+
+                logEvents.add(logEvent);
+        }
+
+        // Insert all documents together instead of saving individually.
+        mongoTemplate.insert(logEvents, LogEvent.class);
+
+        log.info(
+                "Batch logs ingested successfully: projectId={}, acceptedCount={}",
+                projectId,
+                logEvents.size());
+
+        return new BatchLogIngestionResponse(
+                "SUCCESS",
+                "Batch logs ingested successfully",
+                logEvents.size());
         }
 
         // Retrieves logs using cursor-based pagination
@@ -94,6 +156,14 @@ public class LogIngestionService {
 
                 // Store all search conditions
                 List<Criteria> criteriaList = new ArrayList<>();
+
+                // Get the project ID associated with the authenticated API key.
+                String projectId = ProjectContext.getCurrentProjectId();
+
+                // Restrict retrieval to logs belonging to this project.
+                criteriaList.add(Criteria.where("projectId").is(projectId));
+
+                log.info("Applying project-level log isolation for projectId={}", projectId);
 
                 // Filter by log level
                 // Multiple log-level filtering takes precedence when supplied.
