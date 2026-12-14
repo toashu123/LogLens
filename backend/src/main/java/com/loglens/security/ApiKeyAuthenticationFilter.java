@@ -18,7 +18,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.util.List;
 
-public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
+public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {  //OncePerRequestFilter allows us to execute custom logic before the request reaches our controller.
 
     private final ApiKeyService apiKeyService;
 
@@ -49,9 +49,9 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
             // Create an authenticated Spring Security identity for this project.
             UsernamePasswordAuthenticationToken authentication =
                     new UsernamePasswordAuthenticationToken(
-                            projectId,
-                            null,
-                            List.of(new SimpleGrantedAuthority("ROLE_PROJECT"))
+                            projectId, //Principle, 	projectId returned by ApiKeyService.authenticateApiKey()
+                            null, //Credentials,  	Set automatically by the three-argument UsernamePasswordAuthenticationToken constructor 
+                            List.of(new SimpleGrantedAuthority("ROLE_PROJECT")) //Authority
                     );
 
             // Attach request details to the authentication object.

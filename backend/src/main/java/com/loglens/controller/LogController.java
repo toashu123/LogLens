@@ -5,8 +5,10 @@ import com.loglens.dto.request.LogIngestionRequest;
 import com.loglens.dto.response.LogCursorResponse;
 import com.loglens.dto.response.LogIngestionResponse;
 import com.loglens.service.LogIngestionService;
+import com.loglens.dto.response.BatchLogIngestionResponse;
 
 import jakarta.validation.Valid;
+import java.util.List;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -61,4 +63,17 @@ public class LogController {
 
         return ResponseEntity.ok(response);
     }
+
+        // Accepts and ingests multiple log events in one request.
+        @PostMapping("/batch")
+        public ResponseEntity<BatchLogIngestionResponse> ingestLogsBatch(
+                @RequestBody List<@Valid LogIngestionRequest> requests) {
+
+        BatchLogIngestionResponse response =
+                logIngestionService.ingestLogsBatch(requests);
+
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(response);
+        }
 }
